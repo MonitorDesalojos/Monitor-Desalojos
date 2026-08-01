@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Visor Leaflet Swipe para Power BI</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  
+  <!-- Leaflet CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  
+  <!-- Leaflet Side-by-Side (Swipe Plugin) -->
+  <script src="https://cdn.jsdelivr.net/gh/mrgloba/leaflet-side-by-side@gh-pages/leaflet-side-by-side.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body, html { margin: 0; padding: 0; height: 100%; width: 100%; background: #0f172a; color: #f8fafc; overflow: hidden; }
+    
+    #app-container { display: flex; height: 100vh; width: 100vw; }
+
+    /* Panel Control Lateral */
+    #sidebar {
+      width: 320px;
+      background: #1e293b;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid #334155;
+      z-index: 1000;
+      box-shadow: 2px 0 10px rgba(0,0,0,0.5);
+    }
+
+    .header-panel { padding: 12px; background: #0f172a; border-bottom: 1px solid #334155; }
+    .header-panel h1 { margin: 0 0 4px 0; font-size: 1.05rem; color: #38bdf8; }
+    .header-panel p { margin: 0; font-size: 0.72rem; color: #94a3b8; line-height: 1.2; }
+
+    .filter-group { padding: 10px; background: #1e293b; border-bottom: 1px solid #334155; display: flex; flex-direction: column; gap: 8px; }
+    .filter-group label { font-size: 0.72rem; color: #cbd5e1; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+    .filter-group select, .filter-group input {
+      width: 100%;
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: white;
+      font-size: 0.8rem;
+      outline: none;
+    }
+    .filter-group select:focus, .filter-group input:focus { border-color: #38bdf8; }
+
+    #campamento-list { flex: 1; overflow-y: auto; padding: 8px; }
+    
+    .camp-card {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 10px;
+      margin-bottom: 8px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .camp-card:hover, .camp-card.active { border-color: #38bdf8; background: #334155; }
+    .camp-card h3 { margin: 0 0 4px 0; font-size: 0.85rem; color: #f1f5f9; }
+    .camp-card .meta { font-size: 0.72rem; color: #94a3b8; display: flex; justify-content: space-between; }
+
+    /* Mapa Contenedor */
+    #main-content { flex: 1; display: flex; flex-direction: column; position: relative; }
+    
+    #map { width: 100%; height: 100%; background: #020617; }
+
+    /* Indicador Swipe Superior */
+    .swipe-legend {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1000;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid #334155;
+      backdrop-filter: blur(8px);
+      padding: 6px 16px;
+      border-radius: 20px;
+      display: flex;
+      gap: 20px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      pointer-events: none;
+    }
+    .swipe-legend .left-label { color: #38bdf8; }
+    .swipe-legend .right-label { color: #f43f5e; }
+  </style>
+</head>
+<body>
+
+  <div id="app-container">
+    <div id="sidebar">
+      <div class="header-panel">
+        <h1>Visor Satelital Leaflet</h1>
+        <p>Filtra por Región/Comuna y arrastra la barra divisora para comparar imágenes del sector.</p>
+      </div>
+
+      <div class="filter-group">
+        <div>
+          <label for="regionSelect">Región</label>
+          <select id="regionSelect" onchange="filtrarPorRegion()"><option value="TODAS">Todas las Regiones</option></select>
+        </div>
+        <div>
+          <label for="comunaSelect">Comuna</label>
+          <select id="comunaSelect" onchange="filtrarPorComuna()"><option value="TODAS">Todas las Comunas</option></select>
+        </div>
+        <div>
+          <label for="searchInput">Buscar Campamento</label>
+          <input type="text" id="searchInput" placeholder="Nombre del campamento..." onkeyup="aplicarFiltros()">
+        </div>
+      </div>
+
+      <div id="campamento-list"></div>
+    </div>
+
+    <div id="main-content">
+      <div class="swipe-legend">
+        <span class="left-label">⬅️ Satélite Actual</span>
+        <span style="color:#64748b;">|</span>
+        <span class="right-label">Mapa Base Referencial ➡️</span>
+      </div>
+      <div id="map"></div>
+    </div>
+  </div>
+
+  <script>
+    const campamentos = [
+  {
+    "id": 1,
+    "region": "Biobío",
+    "comuna": "Concepción",
+    "nombre": "21 de mayo - Palomares",
+    "lat": -36.82006,
+    "lng": -72.98951,
+    "fecha": "junio 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=52e1227c0a1043fbb843ba4b747f0a8c",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=829656a742924e189e63bfc9fde75225",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 2,
+    "region": "O'Higgins",
+    "comuna": "Requínoa",
+    "nombre": "28 de febrero",
+    "lat": -34.290346,
+    "lng": -70.822068,
+    "fecha": "marzo 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b794bc15295e4be3896b5b91ebfd2c20",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=829656a742924e189e63bfc9fde75225",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667"
+  },
+  {
+    "id": 3,
+    "region": "Los Lagos",
+    "comuna": "Osorno",
+    "nombre": "Bienestar",
+    "lat": -40.569046,
+    "lng": -73.16485,
+    "fecha": "octubre 2020",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=f807b9b714d6418d82a37d08361e77b2",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=dd086f066be74484a0f6ba43ecda99d3",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=1fd9c88fbbfe41698e71a4581b19e554"
+  },
+  {
+    "id": 4,
+    "region": "Ñuble",
+    "comuna": "Chillán Viejo",
+    "nombre": "Cabildo",
+    "lat": -36.614015,
+    "lng": -72.120593,
+    "fecha": "noviembre 2022",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=d16846fb68894fa38ea157da545a25ed",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ba2a36fa89ab4b5494b2995dcd037ec4",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 5,
+    "region": "Antofagasta",
+    "comuna": "Calama",
+    "nombre": "Campamento Unido",
+    "lat": -22.450268,
+    "lng": -68.939524,
+    "fecha": "agosto 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=56bef461913a4c3b90f08ed8e4429d13",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ba2a36fa89ab4b5494b2995dcd037ec4",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 6,
+    "region": "O'Higgins",
+    "comuna": "Olivar",
+    "nombre": "Canal Río Seco",
+    "lat": -34.214493,
+    "lng": -70.776309,
+    "fecha": "agosto 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=4658a63f59764dceaaa5d5dc68428d57",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=65380822d9024a578d57f49c804d8e82",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667"
+  },
+  {
+    "id": 7,
+    "region": "Metropolitana",
+    "comuna": "Lampa",
+    "nombre": "Chorrillo",
+    "lat": -33.350244,
+    "lng": -70.840846,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=121123062bf0421199e5cec9556a61a2",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=fe3e91f4213b48d194b95d8d20959b47",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=356472a9dc3942a28c6c0ad2294d0751"
+  },
+  {
+    "id": 8,
+    "region": "O'Higgins",
+    "comuna": "Rengo",
+    "nombre": "Diego Portales",
+    "lat": -34.338295,
+    "lng": -70.835793,
+    "fecha": "abril 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=4658a63f59764dceaaa5d5dc68428d57",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=65380822d9024a578d57f49c804d8e82",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667"
+  },
+  {
+    "id": 9,
+    "region": "Biobío",
+    "comuna": "Coronel",
+    "nombre": "El Chiflón",
+    "lat": -37.013099,
+    "lng": -73.168503,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=829656a742924e189e63bfc9fde75225",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 10,
+    "region": "Metropolitana",
+    "comuna": "Conchalí",
+    "nombre": "El Esfuerzo",
+    "lat": -33.378444,
+    "lng": -70.693843,
+    "fecha": "diciembre 2020",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b794bc15295e4be3896b5b91ebfd2c20",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=48cfb40af03449aea6ebc92207ef9300",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 11,
+    "region": "Metropolitana",
+    "comuna": "Quinta Normal",
+    "nombre": "Nueva Andrés Bello",
+    "lat": -33.422481,
+    "lng": -70.684588,
+    "fecha": "diciembre 2024",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=8f0dfa9398c6457999404ddce348a459",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 12,
+    "region": "O'Higgins",
+    "comuna": "Mostazal",
+    "nombre": "El Nogal",
+    "lat": -33.977879,
+    "lng": -70.717984,
+    "fecha": "enero 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=d16846fb68894fa38ea157da545a25ed",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ba2a36fa89ab4b5494b2995dcd037ec4",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667"
+  },
+  {
+    "id": 13,
+    "region": "Metropolitana",
+    "comuna": "San Bernardo",
+    "nombre": "Elena Pricinger",
+    "lat": -33.605646,
+    "lng": -70.678135,
+    "fecha": "abril 2018",
+    "link_antes": "",
+    "link_post": "",
+    "link_actual": ""
+  },
+  {
+    "id": 14,
+    "region": "Metropolitana",
+    "comuna": "Cerro Navia",
+    "nombre": "Huilliche Santiago",
+    "lat": -33.413152,
+    "lng": -70.755342,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b794bc15295e4be3896b5b91ebfd2c20",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=8f0dfa9398c6457999404ddce348a459",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 15,
+    "region": "Metropolitana",
+    "comuna": "Lo Barnechea",
+    "nombre": "Juan Pablo II",
+    "lat": -33.367864,
+    "lng": -70.514346,
+    "fecha": "julio 2018",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=121123062bf0421199e5cec9556a61a2",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=fe3e91f4213b48d194b95d8d20959b47",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 16,
+    "region": "Metropolitana",
+    "comuna": "Peñaflor",
+    "nombre": "Juan Pablo II",
+    "lat": -33.608698,
+    "lng": -70.859531,
+    "fecha": "septiembre 2018",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=121123062bf0421199e5cec9556a61a2",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=fe3e91f4213b48d194b95d8d20959b47",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=356472a9dc3942a28c6c0ad2294d0751"
+  },
+  {
+    "id": 17,
+    "region": "Valparaíso",
+    "comuna": "Viña del Mar",
+    "nombre": "Juventud Unida",
+    "lat": -33.032306,
+    "lng": -71.487755,
+    "fecha": "mayo 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=4658a63f59764dceaaa5d5dc68428d57",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=1e3b8543171b43abbcdff6f613b8358e",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 18,
+    "region": "Araucanía",
+    "comuna": "Collipulli",
+    "nombre": "Lagunillas - Sueño por una casa",
+    "lat": -37.951124,
+    "lng": -72.434631,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=f807b9b714d6418d82a37d08361e77b2",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=dd086f066be74484a0f6ba43ecda99d3",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 19,
+    "region": "O'Higgins",
+    "comuna": "Mostazal",
+    "nombre": "Las Vertientes",
+    "lat": -33.970067,
+    "lng": -70.713275,
+    "fecha": "enero 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=78ae2e3fb493448fbc2fe027c3cb2a59",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ba2a36fa89ab4b5494b2995dcd037ec4",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 20,
+    "region": "O'Higgins",
+    "comuna": "Olivar",
+    "nombre": "Lo Conti - El Progreso",
+    "lat": -34.198433,
+    "lng": -70.759211,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=4658a63f59764dceaaa5d5dc68428d57",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=5c8dfc57e18c48d2916f4130a89b2c49",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667"
+  },
+  {
+    "id": 21,
+    "region": "Araucanía",
+    "comuna": "Nueva Imperial",
+    "nombre": "Línea Ferrea",
+    "lat": -38.744793,
+    "lng": -72.962059,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=56bef461913a4c3b90f08ed8e4429d13",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=edec6f1fa19a4b5997108349040c4dfc",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 22,
+    "region": "Metropolitana",
+    "comuna": "Estación Central",
+    "nombre": "Maestranza San Eugenio",
+    "lat": -33.476219,
+    "lng": -70.674032,
+    "fecha": "marzo 2018",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=121123062bf0421199e5cec9556a61a2",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=52e1227c0a1043fbb843ba4b747f0a8c",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 23,
+    "region": "O'Higgins",
+    "comuna": "Placilla",
+    "nombre": "Manantiales",
+    "lat": -34.620885,
+    "lng": -71.038224,
+    "fecha": "marzo 2018",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=d16846fb68894fa38ea157da545a25ed",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=78ae2e3fb493448fbc2fe027c3cb2a59",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 24,
+    "region": "Ñuble",
+    "comuna": "Pemuco",
+    "nombre": "Nuevo Amanecer",
+    "lat": -36.977586,
+    "lng": -72.104512,
+    "fecha": "marzo 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=d16846fb68894fa38ea157da545a25ed",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ba2a36fa89ab4b5494b2995dcd037ec4",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 25,
+    "region": "Antofagasta",
+    "comuna": "Antofagasta",
+    "nombre": "Parque Juan López",
+    "lat": -23.568038,
+    "lng": -70.387545,
+    "fecha": "enero 2020",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=52e1227c0a1043fbb843ba4b747f0a8c",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=5c8dfc57e18c48d2916f4130a89b2c49",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=27fb7e1ab34946d4b04aed6f32f8e184"
+  },
+  {
+    "id": 26,
+    "region": "Biobío",
+    "comuna": "Concepción",
+    "nombre": "Río Andalién",
+    "lat": -36.801043,
+    "lng": -73.027299,
+    "fecha": "mayo 2021",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=65380822d9024a578d57f49c804d8e82",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=829656a742924e189e63bfc9fde75225",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 27,
+    "region": "Los Ríos",
+    "comuna": "Mariquina",
+    "nombre": "Sector Estero - Karantú",
+    "lat": -39.534024,
+    "lng": -72.956686,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=f807b9b714d6418d82a37d08361e77b2",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ba2a36fa89ab4b5494b2995dcd037ec4",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 28,
+    "region": "Metropolitana",
+    "comuna": "Peñalolen",
+    "nombre": "Toma de Peñalolén",
+    "lat": -33.466812,
+    "lng": -70.541812,
+    "fecha": "julio 2019",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=121123062bf0421199e5cec9556a61a2",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=fe3e91f4213b48d194b95d8d20959b47",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 29,
+    "region": "Biobío",
+    "comuna": "Los Angeles",
+    "nombre": "Alto San Miguel",
+    "lat": -37.493893,
+    "lng": -72.298201,
+    "fecha": "enero 2021",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=d16846fb68894fa38ea157da545a25ed",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=edec6f1fa19a4b5997108349040c4dfc",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 30,
+    "region": "Los Lagos",
+    "comuna": "Calbuco",
+    "nombre": "El te",
+    "lat": -41.772842,
+    "lng": -73.136688,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "",
+    "link_post": "",
+    "link_actual": ""
+  },
+  {
+    "id": 31,
+    "region": "Biobío",
+    "comuna": "Contulmo",
+    "nombre": "Estadio",
+    "lat": -38.007407,
+    "lng": -73.230487,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=edec6f1fa19a4b5997108349040c4dfc",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 32,
+    "region": "Ñuble",
+    "comuna": "Chillán",
+    "nombre": "Los Eucaliptus",
+    "lat": -36.592645,
+    "lng": -72.081648,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=edec6f1fa19a4b5997108349040c4dfc",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=c98ec6ff1b26457db28dfa9ca27f144a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 33,
+    "region": "Los Lagos",
+    "comuna": "Puerto Montt",
+    "nombre": "Toma Terreno EFE",
+    "lat": -41.480903,
+    "lng": -72.911477,
+    "fecha": "julio 2022",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=2cb162f16ead4c4e97033ced48e99635",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=f95ee415e16145e4b70bf10e7a4dd6f5",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667"
+  },
+  {
+    "id": 34,
+    "region": "Valparaíso",
+    "comuna": "Villa Alemana",
+    "nombre": "18 de octubre",
+    "lat": -33.068006,
+    "lng": -71.365094,
+    "fecha": "enero 2024",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=2cb162f16ead4c4e97033ced48e99635",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 35,
+    "region": "Arica y Parinacota",
+    "comuna": "Arica",
+    "nombre": "Bellavista Puerta Norte",
+    "lat": -18.422468,
+    "lng": -70.288082,
+    "fecha": "agosto 2024",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=523de0e821e34d01b9fc5a2d77555293",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=929ed51e5c11448c8ff82ef637bf42d6",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=929ed51e5c11448c8ff82ef637bf42d6"
+  },
+  {
+    "id": 36,
+    "region": "Arica y Parinacota",
+    "comuna": "Arica",
+    "nombre": "Campamento Nueva Victoria",
+    "lat": -18.417783,
+    "lng": -70.294577,
+    "fecha": "agosto 2024",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=523de0e821e34d01b9fc5a2d77555293",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=929ed51e5c11448c8ff82ef637bf42d6",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=929ed51e5c11448c8ff82ef637bf42d6"
+  },
+  {
+    "id": 37,
+    "region": "Biobío",
+    "comuna": "Curanilahue",
+    "nombre": "Comité los Lagueñes",
+    "lat": -37.506233,
+    "lng": -73.408507,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "",
+    "link_post": "",
+    "link_actual": ""
+  },
+  {
+    "id": 38,
+    "region": "Arica y Parinacota",
+    "comuna": "Arica",
+    "nombre": "Comunidad de Pueblos Originarios",
+    "lat": -18.417425,
+    "lng": -70.289642,
+    "fecha": "agosto 2024",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=523de0e821e34d01b9fc5a2d77555293",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=929ed51e5c11448c8ff82ef637bf42d6",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=929ed51e5c11448c8ff82ef637bf42d6"
+  },
+  {
+    "id": 39,
+    "region": "Metropolitana",
+    "comuna": "Quinta Normal",
+    "nombre": "El Melon - Esperanza",
+    "lat": -33.427824,
+    "lng": -70.680486,
+    "fecha": "enero 2025",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=8f0dfa9398c6457999404ddce348a459",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 40,
+    "region": "O'Higgins",
+    "comuna": "Malloa",
+    "nombre": "Estación Pelequén II",
+    "lat": -34.458408,
+    "lng": -70.892435,
+    "fecha": "octubre 2022",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=d16846fb68894fa38ea157da545a25ed",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=dd086f066be74484a0f6ba43ecda99d3",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 41,
+    "region": "Metropolitana",
+    "comuna": "Huechuraba",
+    "nombre": "EXPANSION GUERRILLERO",
+    "lat": -33.367151,
+    "lng": -70.628223,
+    "fecha": "octubre 2025",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=8f0dfa9398c6457999404ddce348a459",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 42,
+    "region": "Metropolitana",
+    "comuna": "Lo Barnechea",
+    "nombre": "La Quebrada",
+    "lat": -33.356537,
+    "lng": -70.499374,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=48cfb40af03449aea6ebc92207ef9300",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 43,
+    "region": "Valparaíso",
+    "comuna": "Concón",
+    "nombre": "Las Palmeras",
+    "lat": -32.926289,
+    "lng": -71.508987,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=2cb162f16ead4c4e97033ced48e99635",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=27fb7e1ab34946d4b04aed6f32f8e184",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 44,
+    "region": "Ñuble",
+    "comuna": "Chillán",
+    "nombre": "Mi casa mi sueño",
+    "lat": -36.610289,
+    "lng": -72.146286,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=edec6f1fa19a4b5997108349040c4dfc",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=1fd9c88fbbfe41698e71a4581b19e554",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 45,
+    "region": "La Araucanía",
+    "comuna": "Collipulli",
+    "nombre": "Mi Gran Sueño",
+    "lat": -37.950816,
+    "lng": -72.418741,
+    "fecha": "noviembre 2022",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=6989a23a67c0491687a399def789838d",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=1fd9c88fbbfe41698e71a4581b19e554",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 46,
+    "region": "Valparaíso",
+    "comuna": "Calera",
+    "nombre": "Padre Hurtado",
+    "lat": -32.796655,
+    "lng": -71.193712,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=1e3b8543171b43abbcdff6f613b8358e",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=27fb7e1ab34946d4b04aed6f32f8e184",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=27fb7e1ab34946d4b04aed6f32f8e184"
+  },
+  {
+    "id": 47,
+    "region": "Los Lagos",
+    "comuna": "Frutillar",
+    "nombre": "Panamericana sur",
+    "lat": -41.124328,
+    "lng": -73.062322,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=523de0e821e34d01b9fc5a2d77555293",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=07761e30d202426a9fb385b146e546dd",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=07761e30d202426a9fb385b146e546dd"
+  },
+  {
+    "id": 48,
+    "region": "Biobío",
+    "comuna": "San Pedro de la Paz",
+    "nombre": "Puerto norte",
+    "lat": -36.850555,
+    "lng": -73.143171,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=c9ad5e63635a454cbb724140f4c7697c",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 49,
+    "region": "Biobío",
+    "comuna": "Talcahuano",
+    "nombre": "Quiriquina II",
+    "lat": -36.737103,
+    "lng": -73.116615,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=829656a742924e189e63bfc9fde75225",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 50,
+    "region": "Metropolitana",
+    "comuna": "Cerrillos",
+    "nombre": "San José II",
+    "lat": -33.486071,
+    "lng": -70.726268,
+    "fecha": "octubre 2022",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=c9ad5e63635a454cbb724140f4c7697c",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 51,
+    "region": "La Araucanía",
+    "comuna": "Padre Las Casas",
+    "nombre": "Toma Unión Poder",
+    "lat": -38.766074,
+    "lng": -72.590701,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=5ec29361342b489b8c975b8674166bdc",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=27fb7e1ab34946d4b04aed6f32f8e184",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=470ba60866e74ae7accc91ffe341f8b8"
+  },
+  {
+    "id": 52,
+    "region": "Metropolitana",
+    "comuna": "Cerro Navia",
+    "nombre": "Violeta Parra",
+    "lat": -33.423139,
+    "lng": -70.763338,
+    "fecha": "septiembre 2022",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=dd086f066be74484a0f6ba43ecda99d3",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=c9ad5e63635a454cbb724140f4c7697c",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 53,
+    "region": "Metropolitana",
+    "comuna": "Quinta Normal",
+    "nombre": "La Cruz",
+    "lat": -33.426325,
+    "lng": -70.678412,
+    "fecha": "enero 2025",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=8f0dfa9398c6457999404ddce348a459",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 54,
+    "region": "Metropolitana",
+    "comuna": "Cerro Navia",
+    "nombre": "17 de mayo",
+    "lat": -33.416645,
+    "lng": -70.769567,
+    "fecha": "mayo 2024",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=356472a9dc3942a28c6c0ad2294d0751",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a"
+  },
+  {
+    "id": 55,
+    "region": "Valparaíso",
+    "comuna": "Villa Alemana",
+    "nombre": "Central Poniente",
+    "lat": -33.068702,
+    "lng": -71.368466,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=fb0f4638a6894bddb3292499a0aeb7b3",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 56,
+    "region": "Metropolitana",
+    "comuna": "Quilicura",
+    "nombre": "Comunidad Mauricio Fredes",
+    "lat": -33.383766,
+    "lng": -70.744595,
+    "fecha": "junio 2024",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=8f0dfa9398c6457999404ddce348a459",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=a7d0b39d5c8e4c9ab5d8a63d2db9772a"
+  },
+  {
+    "id": 57,
+    "region": "Metropolitana",
+    "comuna": "Paine",
+    "nombre": "Enrique Carrasco",
+    "lat": -33.818255,
+    "lng": -70.744293,
+    "fecha": "noviembre 2023",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=edec6f1fa19a4b5997108349040c4dfc",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=884a4c12802246fcbe4c0ca5c73e096f"
+  },
+  {
+    "id": 58,
+    "region": "Biobío",
+    "comuna": "Coronel",
+    "nombre": "MARTAVID",
+    "lat": -36.999109,
+    "lng": -73.151183,
+    "fecha": "Sin fecha registrada",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=33ad336639c24e7b879de1e81cdfa667",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  },
+  {
+    "id": 59,
+    "region": "Metropolitana",
+    "comuna": "Colina",
+    "nombre": "Nueva Comaico",
+    "lat": -33.197788,
+    "lng": -70.663897,
+    "fecha": "agosto 2023",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=edec6f1fa19a4b5997108349040c4dfc",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=c98ec6ff1b26457db28dfa9ca27f144a",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=b4c5c1b59c4141c5b503335b5baa2df4"
+  },
+  {
+    "id": 60,
+    "region": "Valparaíso",
+    "comuna": "Villa Alemana",
+    "nombre": "Nuevo sol",
+    "lat": -33.062264,
+    "lng": -71.355385,
+    "fecha": "febrero 2024",
+    "link_antes": "https://www.arcgis.com/apps/mapviewer/index.html?layers=2cb162f16ead4c4e97033ced48e99635",
+    "link_post": "https://www.arcgis.com/apps/mapviewer/index.html?layers=644d1ef5d7eb45fe97d4c4e12dc54cf8",
+    "link_actual": "https://www.arcgis.com/apps/mapviewer/index.html?layers=ad62e5488ac441cbaf487ac9268c0590"
+  }
+];
+    let map, sideBySideControl;
+    let leftLayer, rightLayer;
+    let campamentoActivo = null;
+
+    function initMap() {
+      map = L.map('map', { zoomControl: true }).setView([-33.45, -70.66], 6);
+
+      // Capa Izquierda (Satélite Esri World Imagery)
+      leftLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 19,
+        attribution: 'Esri Satellite'
+      }).addTo(map);
+
+      // Capa Derecha (OpenStreetMap)
+      rightLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: 'OpenStreetMap'
+      }).addTo(map);
+
+      // Activar Herramienta Swipe (Deslizador Side-by-Side)
+      sideBySideControl = L.control.sideBySide(leftLayer, rightLayer).addTo(map);
+
+      poblarFiltros();
+      aplicarFiltros();
+    }
+
+    function poblarFiltros() {
+      const regiones = [...new Set(campamentos.map(c => c.region))].sort();
+      const regionSelect = document.getElementById('regionSelect');
+      regiones.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r;
+        opt.textContent = r;
+        regionSelect.appendChild(opt);
+      });
+      actualizarComunas();
+    }
+
+    function actualizarComunas() {
+      const reg = document.getElementById('regionSelect').value;
+      const comunaSelect = document.getElementById('comunaSelect');
+      comunaSelect.innerHTML = '<option value="TODAS">Todas las Comunas</option>';
+
+      let filtrados = campamentos;
+      if (reg !== 'TODAS') filtrados = filtrados.filter(c => c.region === reg);
+
+      const comunas = [...new Set(filtrados.map(c => c.comuna))].sort();
+      comunas.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;
+        comunaSelect.appendChild(opt);
+      });
+    }
+
+    function filtrarPorRegion() {
+      actualizarComunas();
+      aplicarFiltros();
+    }
+
+    function filtrarPorComuna() {
+      aplicarFiltros();
+    }
+
+    function aplicarFiltros() {
+      const reg = document.getElementById('regionSelect').value;
+      const com = document.getElementById('comunaSelect').value;
+      const q = document.getElementById('searchInput').value.toLowerCase();
+
+      const filtrados = campamentos.filter(c => {
+        const matchReg = reg === 'TODAS' || c.region === reg;
+        const matchCom = com === 'TODAS' || c.comuna === com;
+        const matchQ = c.nombre.toLowerCase().includes(q) || c.comuna.toLowerCase().includes(q);
+        return matchReg && matchCom && matchQ;
+      });
+
+      renderLista(filtrados);
+    }
+
+    function renderLista(data) {
+      const container = document.getElementById('campamento-list');
+      container.innerHTML = '';
+
+      map.eachLayer((layer) => {
+        if (layer instanceof L.Marker) map.removeLayer(layer);
+      });
+
+      data.forEach(c => {
+        if (c.lat !== 0 && c.lng !== 0) {
+          const marker = L.marker([c.lat, c.lng]).addTo(map);
+          marker.bindPopup(`<b>${c.nombre}</b><br>📍 ${c.comuna}, ${c.region}<br>📅 ${c.fecha}`);
+          marker.on('click', () => seleccionarCampamento(c));
+        }
+
+        const card = document.createElement('div');
+        card.className = 'camp-card';
+        card.id = 'card-' + c.id;
+        card.innerHTML = `
+          <h3>${c.nombre}</h3>
+          <div class="meta">
+            <span>📍 ${c.comuna}</span>
+            <span>📅 ${c.fecha}</span>
+          </div>
+        `;
+        card.onclick = () => seleccionarCampamento(c);
+        container.appendChild(card);
+      });
+
+      if (data.length > 0) {
+        seleccionarCampamento(data[0]);
+      }
+    }
+
+    function seleccionarCampamento(c) {
+      campamentoActivo = c;
+      document.querySelectorAll('.camp-card').forEach(el => el.classList.remove('active'));
+      const activeCard = document.getElementById('card-' + c.id);
+      if (activeCard) activeCard.classList.add('active');
+
+      // Zoom suave directo al campamento usando sus coordenadas Lat/Lng de la planilla
+      if (c.lat !== 0 && c.lng !== 0) {
+        map.flyTo([c.lat, c.lng], 16, { animate: true, duration: 1.2 });
+      }
+    }
+
+    window.onload = initMap;
+  </script>
+</body>
+</html>
