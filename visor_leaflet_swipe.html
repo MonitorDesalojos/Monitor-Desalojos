@@ -13,14 +13,34 @@
   <script src="https://cdn.jsdelivr.net/gh/mrgloba/leaflet-side-by-side@gh-pages/leaflet-side-by-side.min.js"></script>
 
   <style>
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body, html { margin: 0; padding: 0; height: 100%; width: 100%; background: #0f172a; color: #f8fafc; overflow: hidden; }
+    * { 
+      box-sizing: border-box; 
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; 
+    }
     
-    #app-container { display: flex; height: 100vh; width: 100vw; }
+    /* Adaptación 100% para contenedores e iframes de Power BI */
+    body, html { 
+      margin: 0; 
+      padding: 0; 
+      height: 100%; 
+      width: 100%; 
+      background: #0f172a; 
+      color: #f8fafc; 
+      overflow: hidden; 
+    }
+    
+    #app-container { 
+      display: flex; 
+      height: 100vh; 
+      width: 100vw; 
+      overflow: hidden;
+    }
 
     /* Panel Control Lateral */
     #sidebar {
-      width: 320px;
+      width: 300px;
+      min-width: 260px;
+      flex-shrink: 0;
       background: #1e293b;
       display: flex;
       flex-direction: column;
@@ -63,9 +83,21 @@
     .camp-card .meta { font-size: 0.72rem; color: #94a3b8; display: flex; justify-content: space-between; }
 
     /* Mapa Contenedor */
-    #main-content { flex: 1; display: flex; flex-direction: column; position: relative; }
+    #main-content { 
+      flex: 1; 
+      display: flex; 
+      flex-direction: column; 
+      position: relative; 
+      height: 100%;
+      width: 100%;
+      min-width: 0;
+    }
     
-    #map { width: 100%; height: 100%; background: #020617; }
+    #map { 
+      width: 100%; 
+      height: 100%; 
+      background: #020617; 
+    }
 
     /* Indicador Swipe Superior */
     .swipe-legend {
@@ -874,6 +906,11 @@
 
       poblarFiltros();
       aplicarFiltros();
+
+      // Forzar recálculo inicial de dimensiones del lienzo para Power BI
+      setTimeout(() => {
+        map.invalidateSize();
+      }, 400);
     }
 
     function poblarFiltros() {
@@ -969,11 +1006,16 @@
       const activeCard = document.getElementById('card-' + c.id);
       if (activeCard) activeCard.classList.add('active');
 
-      // Zoom suave directo al campamento usando sus coordenadas Lat/Lng de la planilla
+      // Zoom suave directo al campamento usando sus coordenadas Lat/Lng
       if (c.lat !== 0 && c.lng !== 0) {
         map.flyTo([c.lat, c.lng], 16, { animate: true, duration: 1.2 });
       }
     }
+
+    // Listener para reajustar tamaño automáticamente al cambiar tamaño en Power BI
+    window.addEventListener('resize', () => {
+      if (map) map.invalidateSize();
+    });
 
     window.onload = initMap;
   </script>
